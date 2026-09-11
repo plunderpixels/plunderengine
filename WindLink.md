@@ -1,489 +1,391 @@
-# Adopting MCWIND - A Dev Guide to WindLink
+# MCWIND Reference
 
-MCWIND is injected instead and not vendored.
+Signatures and defaults. This is the whole reference.
 
-This allows a much smoother ride towards capturing real wind in your shaderpack. it allows significantly better development turnover and adoption speed, I can test things out compatibility with packs quickly and nothing breaks unless the mod itself is broken.
+## Setup
 
----
+1. `shaders/mcwind/mcwind.glsl` - create **empty**, never delete. The provider fills it at pack load.
+2. `#include "/mcwind/mcwind.glsl"` wherever you want the functions.
+3. Ask for halves in `shaders.properties`.
+4. Guard every call site with `#ifdef MCWIND`.
+5. Supply absolute world coordinates and `at_midBlock` clamped to +/- 2.0 on block id.
 
-## 1\. The whole contract
+## Directives
 
-Build `shaders/mcwind/mcwind.glsl`, you **should** write these two comment lines but it shouldn't matter too much.
+In `shaders.properties`. The first eight are **off** until written; the last three are **on**.
 
-```glsl
-// Deliberately empty. A MCWIND provider replaces the contents of this file at pack load.
-// Do not paste anything here and do not delete it.
-```
-
-`mcwind.glsl` **must exist and not be deleted** It's the backbone of the entire WindLink Engine that receives all of the injection data. Removing it will create a compilation failure.
-
-Include this line **anywhere** you want WindLink's functions:
-
-```glsl
-#include "/mcwind/mcwind.glsl"
-```
-
-In your `shaders.properties` you need to ask for what you want server:
-
-```properties
-mcwind.field = true
-```
-
-Lastly, branch the call sites for people who don't have the Engine installed:
-
-```glsl
-#ifdef MCWIND
-    delta = mcw_leafSway(worldPos, blockCenter, weld);
-#else
-    delta = myOwnLeafWave(worldPos);
-#endif
-```
-
----
-
-## 2\. Versioning
-
-**Ignore the PlunderEngine and WindLink mod versions.** Those are for players and for the launcher. They move independently to the injection.
-
-`MCWIND_PROVIDER_VERSION`, is what you should look for which is defined in your pack by the injection itself:
-
-```
-major * 10000 + minor * 100 + patch
-```
-
-It is currently **11400**, which is 1.14.0. It bumps with the provider and never with the mod versions, so this is what you should build against to find out if anyhting has changed.
-
-```glsl
-#if MCWIND_PROVIDER_VERSION >= 11100
-    mcw_Voxel v = mcw_readVoxel(worldPos, cameraPosition);
-#else
-    mcw_Voxel v = mcw_readVoxel(worldPos);
-#endif
-```
-
-11200 added symbols and changed nothing you already call, so it is a minor bump. Gate the new fog ones the same way if you want to keep working against older engines:
-
-```glsl
-#if MCWIND_PROVIDER_VERSION >= 11200
-    vec3 w = mcw_windAtFast(p, mcw_windPhase);
-#else
-    vec3 w = mcw_windAt(p, mcw_windPhase);
-#endif
-```
-
-Both the environment define and the injected text publish the same value, so there is no way to be handed two separate answers
-
-Patch = is a fix with no symbol changes.  
-Minor = adds symbols without touching existing ones  
-Major = changes the behavior of something you call already and arrives as an optional opt in so it doesn't break your pack on any version.
-
-`MCWIND_PROVIDER_VERSION` only tells you which provider you got.
-
-**The header used to open with** `v0.1 UNSTABLE` **it no longer does.**
-
-**One name changed on the way out, and it is the only one.** `mcw_Advect.weight` is now `mcw_Advect.weightA`. If you built against the fog API in 0.1.13-beta you will need to rename it. This will not be a habitual thing now that MCWIND is **STABLE**.
-
-The `A` is not decoration. **It is the weight of sample `a`**, so `a` goes second in the mix:
-
-```glsl
-float d = mix(myNoise(adv.b), myNoise(adv.a), adv.weightA);   // correct
-float d = mix(myNoise(adv.a), myNoise(adv.b), adv.weightA);   // backwards, and it compiles
-```
-
-The second looks natural but it's wrong. I renamed it because having it backwards causes a bad jump when the age fully wraps around from being handed full weight at the end.
-
-The game now shows the PlunderEngine version and the WindLink and MCWIND versions on the PlunderEngine settings screen, as **MCWIND Injector 1.12.0 (11200)**.
-
----
-
-## 3\. Directives
-
-In your `shaders.properties` these are read before the header gets served. They are decisive.
-
-| directive | default | what it does |
+| directive | value | effect |
 | --- | --- | --- |
-| `mcwind.field` | off | the foliage responses as well as the channel decode. You want this unless you only want raw data |
-| `mcwind.volume` | off | the fog and smoke API. Implies `mcwind.field`, because it is built on the wind field |
-| `mcwind.occupancy` | off | the voxel occupancy volume: solidity, light connectivity and air connectivity. Costs a texture image unit in every program that includes us |
-| `mcwind.lightcells` | off | the light cell volume. Same cost |
-| `mcwind.weather` | off | the weather decode: storm cells, snow bands, precipitation edges. Implies nothing, because it reads published uniforms and calls no field maths, so a sky pack can take it without buying foliage wind it will never call |
+| `mcwind.field` | `true` | the foliage responses |
+| `mcwind.volume` | `true` | the fog and smoke half. Implies `field` |
+| `mcwind.weather` | `true` | the `mcw_wx*` half. Implies nothing |
+| `mcwind.occupancy` | `true` | `mcw_readVoxel`, `mcw_readAir`, `mcw_caveCalm`, the pendant family. One texture image unit per program |
+| `mcwind.lightcells` | `true` | `mcw_readLightCell`. One texture image unit per program |
+| `mcwind.hangingsigns` | `true` | `MCW_MAT_HANGING_SIGN`. **Takes a block id you already use** |
+| `mcwind.flowfade` | `true` | `mcw_flowAt` fades at the window edge instead of cutting |
+| `mcwind.dataBuffer` | **a binding index**, e.g. `12` | fills the `mcw_data` SSBO. Not `true` |
 
----
+| `mcwind.vine` | `false` | REMOVES the vine family. 3 unrolled loops of 20 voxel reads, per program |
+| `mcwind.pendant` | `false` | REMOVES the pendant family. 2 loops of 20, 5 taps, 6 modes |
+| `mcwind.floater` | `false` | REMOVES the floater family and two `vec4[16]` dynamically indexed uniform arrays |
 
-## 4\. What you get
+## Per-program gates
 
-Call these inside `#ifdef MCWIND`.
+Every switch above is an `#ifndef` in the header, so one program can set it for itself by defining
+the token before its include. A directive decides for the pack; a define decides for the program.
 
-| function | gives you |
+| define | removes |
 | --- | --- |
-| `mcw_grassHeight(worldPos, blockCenter, upperHalf)` | the height weight the push functions want |
-| `mcw_grassPush(blockCenter, heightWeight)` | horizontal bend for a blade |
-| `mcw_leafWeld(worldPos, blockCenter)` | how anchored a leaf is to its trunk, 0 to 1 |
-| `mcw_leafSway(worldPos, blockCenter, weld)` | full 3D canopy motion |
-| `mcw_vineSwing(worldPos, blockCenter, weld)` | hanging growth, added on top of the sway |
-| `mcw_stalkSway(worldPos, blockCenter, groundY)` | bamboo and cane, bending about the ground |
-| `mcw_pendantSwing(worldPos, blockCenter)` | a hanging lantern and the chain it hangs on, as one pendulum planted at its anchor |
-| `mcw_pendantLight(blockCenter)` | the offset to add to that lantern's LIGHT position, so the glow moves with the lamp |
-| `mcw_fireLean(blockCenter, topWeight)` | flame shear and flicker |
-| `mcw_rainLean(worldPos, topWeight)` | falling rain tilted into the wind |
-| `mcw_draftPush(blockCenter, cameraPos, heightWeight)` | the kick from something streaming past |
-| `mcw_groundHeight(blockCenter, cameraPos)` | surface Y, or -1 outside the trusted radius |
-| `mcw_honami(objectNormal, push)` | the bent normal, so a field catches light in traveling bands |
-| `mcw_windPhase` | seconds on the wind clock. A macro, and overridable |
+| `MCW_MOTION_OFF` | grass, draft push, leaf sway, fire, stalks. Implies `MCW_VINE_OFF` and `MCW_PENDANT_OFF` |
+| `MCW_VINE_OFF`, `MCW_PENDANT_OFF`, `MCW_FLOATER_OFF` | as the directives |
+| `MCW_VOLUME_OFF`, `MCW_WEATHER_OFF` | those halves |
+| `MCW_IMPULSE_OFF`, `MCW_PORTAL_OFF` | `mcw_impulseA/B[16]`, `mcw_portals[]` and their readers |
+| `MCW_WX_NO_UNIFORMS` | the weather uniforms, leaving the `mcw_wx*` readers answering zero |
 
-**`mcw_rainLean` is for your weather program.** Add it to the vertex position of a rain or snow quad, with `topWeight` running 1 at the top of the streak and 0 at the bottom:
+A fragment program does no displacement. Setting `MCW_MOTION_OFF` there sheds about forty percent.
+
+## Version gates
+
+`MCWIND_PROVIDER_VERSION` = `major*10000 + minor*100 + patch`. Release **11900** in 1.1.20. The 1.1.19 line answered 11500.
+
+| gate | first carries |
+| --- | --- |
+| `11100` | `mcw_readVoxel(vec3,vec3)` |
+| `11200` | `mcw_windAtFast`, `mcw_volWallAt`, `mcw_turbAt`, `mcw_vineRise`, stiffness overloads |
+| `11300` | `mcw_pendantSwing`, `mcw_readAir`, `mcw_caveCalm` |
+| `11400` | `mcw_pendulum`, `mcw_pendulumRead` |
+| `11500` | `mcw_occRegion` |
+| `11600` | `mcw_draftDown` |
+| `11700` | `mcw_readCanopy`, `mcw_readFloater`, `mcw_seasonModOwnsColor`, `mcw_dayTicks`, `mcw_dialLilyTurn` |
+| `11800` | `mcw_readVent`. **Provisional. Names may move. Do not ship against it** |
+| `11900` | `mcw_waveFade`, `mcw_waveFadeTo`, `mcw_headingLock`, and the `mcw_frost*` family, which is **WIP and not stable**. Frost's contents were folded into 11800 while that was unpublished, so gate frost on `11900`: no build carrying a `mcw_frost` symbol answers lower |
+
+## Structs
+
+`known == false` means no data, no producer, or out of range. **Never zero.**
 
 ```glsl
-vec4 pos = gl_Vertex;
-vec3 world = pos.xyz + cameraPosition;
-float topWeight = clamp(pos.y / 16.0 + 0.5, 0.0, 1.0);
-pos.xyz += mcw_rainLean(world, topWeight);
+struct mcw_Clock     { bool known; float seconds; };
+struct mcw_Ctl       { bool known; float drive; float strength; float gustFloor; float flash; };
+struct mcw_Bolt      { bool known; bool snow; vec3 dir; };
+struct mcw_Season    { bool known; float phase; };            // 0..4. Off by default. UNSTABLE
+struct mcw_Cover     { bool known; bool modDrawsGrass; };     // modDrawsGrass always false since 1.1.15
+struct mcw_Sprite    { bool known; float shortBlade; float tallBlade; };
+struct mcw_Flow      { bool known; float speed; vec2 deflect; };
+struct mcw_Wood      { bool known; float dist; };
+struct mcw_Draft     { bool known; vec2 push; float down; };
+struct mcw_Ground    { bool known; float y; float loose; };
+struct mcw_Canopy    { bool known; float y; };                // 11700
+struct mcw_Heat      { bool known; float heat; float baseY; };
+struct mcw_Water     { bool known; float open; float surfaceY; float cls; float shoreDist; };
+struct mcw_Impulse   { bool known; vec2 pos; float age; float strength; vec2 dir; float seed; float size; };
+struct mcw_Floater   { bool known; vec2 pos; float surfaceY; float since; float seed; };   // 11700
+struct mcw_Voxel     { bool known; bool solid; bool sky; bool support; float depth; };     // depth 0..31, LIGHT
+struct mcw_Air       { bool known; bool sky; float depth; };                               // depth 0..127, AIR
+struct mcw_LightCell { bool known; vec3 rgb; float level; };
+struct mcw_VineHold  { bool readable; bool found; bool backed; bool foliage; float anchorY; };
+struct mcw_Pendant   { bool readable; bool tied; float anchorY; float strand; };
+struct mcw_Advect    { vec3 a; vec3 b; float weightA; };      // weightA belongs to a
+struct mcw_Vent      { float enclosure; float strength; vec3 dir; };   // 11800, no known member
 ```
 
-**Do not take that weight from `texcoord.y`.** Vanilla animates rain by scrolling the texture's V, so it is not 0..1 across a quad.
+## Channel decode - the marker file alone, no directive
 
-**Snow is deliberately left alone and returns zero.** A snowflake sprite has no falling streak to tilt, the sprite looks extremely broken. Blown snow want's realistic particles, the basic version way be released through WindLink via an opt-in in the future.
+```glsl
+mcw_Clock   mcw_readClock();
+mcw_Ctl     mcw_readCtl();
+mcw_Bolt    mcw_readBolt();
+mcw_Season  mcw_readSeason();
+bool        mcw_seasonModOwnsColor();          // true: stand your own foliage tinting down
+mcw_Cover   mcw_readCover();
+mcw_Sprite  mcw_readSpriteMetrics();
+mcw_Flow    mcw_readFlow(vec2 worldXZ);
+mcw_Wood    mcw_readWood(vec2 worldXZ);
+mcw_Draft   mcw_readDraft(vec2 worldXZ);
+mcw_Ground  mcw_readGround(vec2 worldXZ);
+mcw_Canopy  mcw_readCanopy(vec2 worldXZ);      // needs MCW_GROUND_WIDE
+mcw_Heat    mcw_readHeat(vec2 worldXZ);
+mcw_Water   mcw_readWater(vec2 worldXZ);
+mcw_Vent    mcw_readVent();                    // provisional
+int         mcw_impulseCount();
+mcw_Impulse mcw_readImpulse(int i);
+int         mcw_floaterCount();                // 0..16
+mcw_Floater mcw_readFloater(int i);
+float       mcw_readOccBaseY();
+float       mcw_turbulenceAmount();
+float       mcw_leafCoherenceAmount();
+float       mcw_wallDistance(vec3 worldPos);
+float       mcw_impulseNow();                  // impulse clock, seconds
+vec3        mcw_turbulence(vec3 worldPos, float timeSeconds, float strength, float shape);
+vec3        mcw_turbAt(vec3 p, float t, float component);
+```
 
-The tilt is horizontal wind speed over fall speed, its clamped so a storm is unable to lay the rain flat.
+**Fade with these instead of branching.** 1 at the camera, 0 at the range edge.
 
-`MCW_RAIN_LEAN` defaults to **3.0** that is in the middle. Other dials: `MCW_RAIN_FALL` (1.0) and `MCW_RAIN_MAX` (3.0).
+```glsl
+float mcw_trustFlow(vec2 p, vec3 cam);   float mcw_trustGround(vec2 p, vec3 cam);
+float mcw_trustWood(vec2 p, vec3 cam);   float mcw_trustHeat(vec2 p, vec3 cam);
+float mcw_trustWater(vec2 p, vec3 cam);  float mcw_trustDraft(vec2 p, vec3 cam);
+float mcw_trustOccupancy(vec2 p, vec3 cam);
+```
 
-Sample it at the quad's true world position not a block center. Rain is not block-aligned and snapping it would band the lean across the sky.
+## Foliage - needs `mcwind.field`
 
-You can already shear your own weather, of course. What this gives you is that the shear **agrees with the grass, the fog and the dust in the same frame**.
+```glsl
+float mcw_grassHeight(vec3 worldPos, vec3 blockCenter, float upperHalf);
+vec2  mcw_grassPush(vec3 blockCenter, float heightWeight);
+float mcw_leafWeld(vec3 worldPos, vec3 blockCenter);
+vec3  mcw_leafSway(vec3 worldPos, vec3 blockCenter, float weld);
+vec2  mcw_vineSwing(vec3 worldPos, vec3 blockCenter, float weld);
+vec2  mcw_stalkSway(vec3 worldPos, vec3 blockCenter, float groundY);
+vec2  mcw_stalkSway(vec3 worldPos, vec3 blockCenter, float groundY, float stiffness);
+vec3  mcw_fireLean(vec3 blockCenter, float topWeight);
+vec3  mcw_rainLean(vec3 worldPos, float topWeight);        // snow returns zero
+vec2  mcw_draftPush(vec3 blockCenter, vec3 cameraPos, float heightWeight);
+float mcw_draftDown(vec3 blockCenter, vec3 cameraPos);     // 11600. 116 blocks. 0 when ceilinged
+float mcw_groundHeight(vec3 blockCenter, vec3 cameraPos);  // -1 outside the trusted radius
+vec3  mcw_flowAt(vec3 blockCenter);
+vec3  mcw_honami(vec3 objectNormal, vec2 push);
+float mcw_caveCalm(vec3 blockCenter);                      // needs mcwind.occupancy
+float mcw_caveAir (vec3 p, float calm);                    // the draught that calm leaves behind
+float mcw_windMag (vec3 blockCenter);                      // the field's magnitude at a block
+vec2  mcw_windDir (vec3 blockCenter);                      // and its direction
+float mcw_gustRise(vec2 cellXZ, float t);                  // 0 in steady wind, never negative
+float mcw_dayTicks();                                      // NOT always 24000
+#define mcw_windPhase                                      // seconds. Overridable
+```
 
-**Two important sampling rules**
+**Vines**, all with a trailing `float stiffness` overload:
 
--   **Grass samples at block center,** per vertex sampling will cause them to shear apart.
--   **Leaves sample per vertex,** sampling texel centers makes it slab and staircase. Anyone reading this should know that.
+```glsl
+vec3 mcw_vineMotion(vec3 sway, vec3 worldPos, vec3 blockCenter, vec3 faceNormal);  // climbing
+vec3 mcw_vineDrop  (vec3 sway, vec3 worldPos, vec3 blockCenter);                   // from a ceiling
+vec3 mcw_vineRise  (vec3 sway, vec3 worldPos, vec3 blockCenter);                   // from below
+vec3 mcw_vineWeld  (vec3 offset, vec3 faceNormal, vec3 worldPos, vec3 blockCenter);
+vec2 mcw_vineHang  (vec3 blockCenter, float below);
+vec3 mcw_vineDrift (vec3 blockCenter, float anchorY);
+mcw_VineHold mcw_vineSupport(vec3 blockCenter, vec3 faceNormal);
+mcw_VineHold mcw_vineRoof(vec3 blockCenter);
+mcw_VineHold mcw_vineFloor(vec3 blockCenter);
+```
 
----
+**Pendants** - lantern and chain take ONE id and the same call. Needs `mcwind.occupancy`:
 
-### The Channel Decode
+```glsl
+vec3 mcw_pendantSwing(vec3 worldPos, vec3 blockCenter);
+vec3 mcw_pendantSwing(vec3 worldPos, vec3 blockCenter, float stiffness);
+vec3 mcw_pendantLight(vec3 blockCenter);                   // add to the LIGHT position
+vec3 mcw_pendantHang (vec3 blockCenter, float below, float strand);
+mcw_Pendant mcw_pendantHold(vec3 blockCenter);
+vec3 mcw_pendantDrive(vec2 smp, float t, float period, float damp);   // the raw oscillator
+```
 
-The functions above are the foliage responses, which comes from `mcwind.field`. Underneath them are the channel decodes, which is from the marker file alone. These are the raw read outs that the response comes from. You can use them for anything really. *I'm only suggesting for what.*
+**Sample at:** grass block center, leaves per vertex, fog true world position, block entities
+`floor(worldPos) + 0.5`.
 
-Every one returns a struct whose first member is `known`. **`known == false` means the channel doesn't have data for it** or no producer for it. If outside its trusted radius, or the feature is switched off in the player's settings it will show false so as not to break things. It never means zero. **Build fallbacks for false.**
+## Fog and smoke - needs `mcwind.volume`
 
-| function | returns |
-| --- | --- |
-| `mcw_readClock()` | `{ bool known; float seconds; }` the wind clock |
-| `mcw_readCtl()` | `{ bool known; float drive; float strength; float gustFloor; float flash; }` the player's dials |
-| `mcw_readSeason()` | `{ bool known; float phase; }` phase 0..4, spring through winter |
-| `mcw_readBolt()` | `{ bool known; bool snow; vec3 dir; }` lightning direction and whether it is snowing |
-| `mcw_readCover()` | `{ bool known; bool modDrawsGrass; }` whether the mod is drawing its own grass. **Always false since 1.1.15**: the mod-drawn ground cover was cut, so nothing claims that render any more. The channel stays declared and keeps answering, so a pack already branching on it needs no change |
-| `mcw_readSpriteMetrics()` | `{ bool known; float shortBlade; float tallBlade; }` blade heights from the active resource pack |
-| `mcw_readFlow(worldXZ)` | `{ bool known; float speed; vec2 deflect; }` terrain wind flow |
-| `mcw_readGround(worldXZ)` | `{ bool known; float y; float loose; }` surface Y and how loose the ground is |
-| `mcw_readWood(worldXZ)` | `{ bool known; float dist; }` distance to the nearest wood |
-| `mcw_readDraft(worldXZ)` | `{ bool known; vec2 push; }` the kick from passing entities |
-| `mcw_readHeat(worldXZ)` | `{ bool known; float heat; float baseY; }` heat sources and their base |
-| `mcw_readWater(worldXZ)` | `{ bool known; float open; float surfaceY; float cls; float shoreDist; }` |
-| `mcw_readImpulse(i)` | `{ bool known; vec2 pos; float age; float strength; vec2 dir; float seed; float size; }` |
-
-Each has a matching `mcw_trust*(worldXZ, cameraPos)` where it makes sense - `mcw_trustFlow`, `mcw_trustGround`, `mcw_trustWood`, `mcw_trustHeat`, `mcw_trustWater`, `mcw_trustDraft`, `mcw_trustOccupancy` returning 1 near the camera and falling to 0 at the edge of that channel's range. The fade makes it less noticeable. Fade with those instead of branching on `known` as a hard edge.
-
-**Seasons are OFF by default and that is deliberate.** Recolored biomes are extremely visible, so it is opt in. That means `mcw_readSeason().known` is **false on a default install.  
-DO NOT LEAN ON IT** it will be moved to a future weather based mod. I am undecided on how seasonal wind will integrate so it may very well get ripped.  
-This is the only remaining **UNSTABLE** feature.
-
-**`mcw_readWater` carries the shore.** `cls` is the water class and `shoreDist` is the distance to the nearest shore in blocks, both alongside `open` and `surfaceY`. They used to be packed onto the block id, which cost you a lookup (and a whole lot more on [Complementary](https://www.complementary.dev/shaders/)) they are in the channel now.
-
-**`MCW_LEAF_COHERENCE` follows the player.** It defaults to `mcw_leafCoherenceAmount()`, which is the "trees move as one" setting from the mod's own menu. A canopy can hold together coherently or break apart depending on taste. *Define it to a constant above the include if your pack needs to own that decision.*
-
----
-
-### Fog and Smoke Behavior
-
-Set `mcwind.volume = true` and you get these analytics.
-
-| function | gives you |
-| --- | --- |
-| `mcw_windAt(worldPos, t)` | the wind vector at any point in the air, as `vec3` |
-| `mcw_windAt(worldPos, t, gy, wall, flow)` | the same vector with the terrain terms handed in |
-| `mcw_windAtFast(worldPos, t)` | the cheap tier, for raymarched fog |
-| `mcw_windAtFast(worldPos, t, gy, flow)` | the cheap tier with the terrain terms handed in |
-| `mcw_advect(p, t, period)` | two sample positions and `weightA`, the blend weight for sample `a` |
-| `mcw_windShear(p, t)` | how hard the flow is deforming here, as one number |
-| `mcw_windJacobian(p, t)` | the full velocity gradient, as `mat3` |
-| `mcw_volWallAt(worldPos)` | wall distance with curl on, a constant with it off |
-
-**`mcw_advect` exists to save you from creating a noise lookup yourself** and returns the two half offset phases of a flowmap cycle so they can be crossfaded:
+```glsl
+vec3 mcw_windAt    (vec3 worldPos, float t);
+vec3 mcw_windAt    (vec3 worldPos, float t, float gy, float wall, vec3 flow);
+vec3 mcw_windAtFast(vec3 worldPos, float t);                       // 4 noise evals against 6
+vec3 mcw_windAtFast(vec3 worldPos, float t, float gy, vec3 flow);
+mcw_Advect mcw_advect(vec3 p, float t, float period);
+float mcw_windShear   (vec3 p, float t);
+mat3  mcw_windJacobian(vec3 p, float t);                           // 4x mcw_windAt. Composite only
+float mcw_volWallAt (vec3 worldPos);
+float mcw_volCarryAt(vec3 worldPos, float gy, float wall);         // 0 pinned to terrain, 1 carried
+float mcw_volProfile(vec3 worldPos);
+vec3  mcw_volCurlAt (vec3 worldPos, float gy, float t, float speed);
+vec3  mcw_volCurlAt (vec3 worldPos, float gy, float t, float speed, float wall);
+```
 
 ```glsl
 mcw_Advect adv = mcw_advect(p, mcw_windPhase, 8.0);
-float d = mix(myNoise(adv.b), myNoise(adv.a), adv.weightA);
+float d = mix(myNoise(adv.b), myNoise(adv.a), adv.weightA);   // b first
 ```
 
-The blend field is `weightA` and it belongs to sample `a`, which is why `b` comes first in that `mix`. *See versioning for reason*
+Sample the field **once per ray or froxel column**, march your noise per step. `MCW_VOL_CURL` is 0
+and only earns its cost if you carry state across frames; raising it arms the wall walk too.
 
-The reseed phase is jittered by `mcw_gust` a coherent field that travels downwind. This makes churn read as arrival instead of random blips. The period is quantized so it divides the wind clock exactly so the sky does **not** lurch every 2hrs 40min. *(Touch grass get some inspiration if you've on long enough to witness. This is a personal reminder.)*
+## Local weather - needs `mcwind.weather`
 
-**`mcw_windAt` has a vertical profile** this allows fog or smoke to have that signature hugging effect. It moves slowly on the ground and moves faster further up. Height gets measured above the real terrain from the ground channel. It gives you real data where the channel reaches then falls back to a fixed reference. Fog gets wind everywhere and terrain awareness is local to the channel range.
-
-**Orographic lift is built.** The Y component is no longer zero. Wind crossing rising ground gets pushed up, wind crossing falling ground gets pulled down. The effect ends up decaying with height above the terrain so fog hugs a slope instead of climbing it forever. It comes from the ground channel. So it reads real terrain.
-
-Dials: `MCW_VOL_REF` (24.0), `MCW_VOL_GROUND` (0.35), `MCW_VOL_SHEAR` (0.30), `MCW_VOL_FALLBACK`, `MCW_VOL_EPS`, `MCW_VOL_JITTER`, `MCW_VOL_DRIFT`.
-
-Lift dials: `MCW_VOL_LIFT` (1.0, 0 switches it off), `MCW_VOL_LIFT_SPAN` (3.0, how far apart the slope is measured), `MCW_VOL_LIFT_FADE` (24.0, the height it decays over), `MCW_VOL_LIFT_MAX` (1.0, the clamp).
-
-**3D curl is built too, and it is off unless you ask.** `MCW_VOL_CURL` ships at 0, so `mcw_windAt` returns exactly what it returns without it. Set it and the wind gains divergence-free churn scaled by your local wind speed, so still air stays still. 0.5 is a starting point, 1.0 is plainly turbulent.
-
-It arrives as a **whole vector** and moves your horizontal wind too. Keep one component of a curl and it stops being divergence-free, and a flow that can compress is what piles volumetric fog into patches that come and go. The lift above is kinematic and this term is not: a persistent froxel sim leans on this one.
-
-Set `mcwind.occupancy = true` as well and the churn is shaped by distance to the nearest solid, so an eddy tightens against a wall a few blocks out. Without it you get free-stream churn everywhere, which is correct rather than broken. `mcw_volCurlAt(worldPos, groundY, t, speed)` is the term on its own, and a fifth argument takes the wall distance if you already hold one. `mcw_volCarryAt(worldPos, groundY, wallDist)` is the anchor blend it uses: 0 pinned to terrain, 1 fully carried by the wind. Pass the ground height you already have from `mcw_groundHeight`, or -1 for free air.
-
-**The curl comes from the noise's own gradients, not differencing.** Same corner hashes, closed form derivative, a quarter of the hashes, and **exactly** divergence-free rather than divergence-free to the square of an epsilon. One limit, stated precisely because persistent sims are why this exists: you get back curl times speed times wall shaping, both vary in space, so the shear layer against a wall picks up a little divergence from the scaling's own gradient. If yours has to be airtight, sample the curl at constant strength and shape your **density** instead of your velocity.
-
-**The eddies ride the wind in free air and pin to terrain near it.** The sample position is carried by the same published drift `mcw_advect` uses, so high structure travels downwind instead of sitting in world coordinates, while near the ground or a wall it stays put, because a shear layer belongs to the ridge that sheds it. The blend runs over `MCW_VOL_CURL_ANCHOR` (16.0) in height above ground, or the wall reach with occupancy on, whichever surface is closer. That is also the evolution: an eddy holds its shape, but air crossing a ridge moves *through* the anchored structure, so a parcel sees the field change continuously. Eddies that genuinely dissolve and reform are your own time axis on top. The wall shaping reads the true position throughout, since a wall does not travel with the air.
-
-**Curl is for packs that carry state across frames.** Judged in game: at full strength it plainly restructures the wind field, and it is indistinguishable from off if all you do is offset a noise lookup through `mcw_advect`. A smooth warp of a noise looks like a different noise, and a stateless flowmap cannot accumulate a swirl however big it is. This term stops a froxel sim's advected density piling up; if you are warping noise, leave it at zero and spend the taps elsewhere.
-
-Curl dials: `MCW_VOL_CURL` (0.0) and `MCW_VOL_CURL_ANCHOR` (16.0).
-
-**Do not sample fog at block center.** `mcw_windAt` needs true world position.
-
-**Costs.** `mcw_windAt` is one wind field eval and three ground reads. `mcw_advect` adds a gust tap. `mcw_windJacobian` is four `mcw_windAt` calls, a composite pass tool, never per vertex. Curl adds three gradient taps of eight hashes each, plus a wall search of up to twenty-five voxel reads with occupancy on. **Raising `MCW_VOL_CURL` above zero is what arms both**; at the default `mcw_volWallAt` folds to a constant and no occupancy read happens at all.
-
-**The Jacobian holds its own terms.** Ground height, wall distance and terrain flow are read once at `p` and shared across the four samples through the five argument `mcw_windAt`, because all three are piecewise constant, the wall in three block treads against a 0.75 block epsilon, and differencing them gave zeros on the treads and spikes at the edges instead of a gradient. Do the same in any stencil of your own, and **never difference `mcw_wallDistance`, `mcw_groundHeight` or `mcw_flowAt`** by hand.
-
-**Marching per step? Take `mcw_windAtFast`.** Four noise evals against `mcw_windAt`'s six; it keeps the vertical profile, the lift, the presets and the player's wind character dials, and skips the curl and the wall walk by construction. The four argument form resolves the ground and flow reads once per **ray** and pays only ALU per step:
-
-```glsl
-float gy   = mcw_groundHeight(rayStart, cameraPosition);
-vec3  flow = mcw_flowAt(rayStart);
-vec3  w    = mcw_windAtFast(rayStart, mcw_windPhase, gy, flow);
-```
-
-**IMPORTANT.** The field varies over tens of blocks, so sampling it per step is a waste. Sample the wind once per ray or once per froxel column, march your noise per step, and the field's cost stops being a question. What the fast tier actually costs you is the two finest octaves of the gust cascade, which fog at raymarch resolution can't show you anyway.
-
----
-
-### Occupancy and Light Cells
-
-Set `mcwind.occupancy = true` for the voxel volume and `mcwind.lightcells = true` for the light volume. Each costs a texture image unit in every program that includes mcwind, so switch on only what you read.
+WeatherLink is unreleased and currently broken. You should not build against it. The calls will
+stay as they might get used in the future.
 
 | function | gives you |
 | --- | --- |
-| `mcw_readVoxel(worldPos, cameraPos)` | `mcw_Voxel { bool known; bool solid; bool sky; bool support; float depth; }` |
-| `mcw_readAir(worldPos, cameraPos)` | `mcw_Air { bool known; bool sky; float depth; }` |
-| `mcw_readLightCell(worldPos, cameraPos)` | `mcw_LightCell { bool known; vec3 rgb; float level; }` |
-| `mcw_inOccupancy(worldPos, cameraPos)` | whether the volume covers this position at all |
-| `mcw_trustOccupancy(worldXZ, cameraPos)` | 1 near the camera falling to 0 at the window edge, for fading |
+| `mcw_wxRain(vec2 worldXZ)` | rain coverage 0..1 at that column, from every rain-bearing cell |
+| `mcw_wxStorm(vec2 worldXZ)` | the same for storm cells only |
+| `mcw_wxDust(vec2 worldXZ)` | the same for dust cells only |
+| `mcw_wxCellAt(int i, vec2 worldXZ)` | one cell's coverage, if you want to walk them yourself |
+| `mcw_wxCellTop(int i)` | that cell's cloud top Y, or 160 when it has none |
+| `mcw_wxSnow01(float worldY)` | 0 below the snow line, 1 above it, smooth across `MCW_WX_SNOW_BAND` |
+| `mcw_wxFlash()` | lightning flash 0..1 this frame |
+| `mcw_wxLocalRain()`, `mcw_wxLocalDust()` | rain and dust at the camera, with no position lookup |
+| `mcw_wxTempC()` | temperature in Celsius at the camera |
+| `mcw_wxHasClimate()` | 1 when the temperature is real, 0 when nobody is producing one |
+| `mcw_wxFrostThaw()` | the climate's thaw term, which frost melt reads |
 
-`solid` is the block being there. `support` is anything a plant could hang from - leaves, glass, slabs, stairs, fences - none of which is solid.
+No texture unit and implies nothing: uniforms and arithmetic, so a sky pass or a composite can take
+local weather without pulling in the field half. `mcw_wxRain`, `mcw_wxStorm` and `mcw_wxDust` each
+walk up to `MCW_WX_MAX_CELLS` (8), so calling all three walks the list three times - want more than
+one, call `mcw_wxCellAt` yourself in a single loop.
 
-**The volume answers connectivity twice, and the difference is the point.**
-
-`sky` and `depth` are **light**. The fill is stopped by `solid` alone, so it walks through a window and a glazed room reads outdoors. `depth` is 0..31 to the nearest sky voxel, measured through the volume: cave darkness without a raymarch.
-
-`mcw_readAir` is **air**, added in 1.13.0. Stopped by `solid` **or** `support`, so glass and doors seal. `depth` is 0..127 measured **through air** from daylight - 0 outdoors, climbing as you walk in, pinned at 127 in a sealed room. It is breadth-first, so its negative gradient points at the opening. Its own struct because GLSL constructs positionally: fields added to `mcw_Voxel` would break any pack with a `mcw_Voxel(false, false, false, false, 0.0)` fallback.
-
-Light for how bright somewhere is, air for whether wind or fog could reach it. `mcw_caveCalm` is the air pair already turned into a multiplier, and is probably what you want.
-
-**Always pass the camera. IMPORTANT**
-
-The volume is world-anchored in X and Z: a texel address is `worldXZ mod 96`, so the coordinate IS the address and the window follows you without any origin to publish. Vertically it is 64 slices that move with the camera, which is why `mcw_occBaseY` has to exist at all.
-
-The consequence is that **the horizontal address wraps rather than fails**. A position outside the 96 block window aliases onto a different column that IS in the window, and comes back with `known == true` carrying that other column's data. There is no way for a reader given only a world position to tell the two apart, so the single argument forms `mcw_readVoxel(worldPos)` and `mcw_readLightCell(worldPos)` cannot bounds check and do not try. They still exist, and they are still correct inside the window, but the prefered arguments are:
+## Occupancy - needs `mcwind.occupancy` / `mcwind.lightcells`
 
 ```glsl
-#if MCWIND_PROVIDER_VERSION >= 11100
-    mcw_Voxel v = mcw_readVoxel(worldPos, cameraPosition);   // known is false outside the window
-#else
-    mcw_Voxel v = mcw_readVoxel(worldPos);                   // known is Y only; check XZ yourself
-#endif
-if (!v.known) {
-    // outside the volume, or the producer has not run. Fall back, do not treat it as empty air.
-}
+bool          mcw_hasOccupancy();
+bool          mcw_inOccupancy(vec3 worldPos, vec3 cameraPos);
+mcw_Voxel     mcw_readVoxel    (vec3 worldPos, vec3 cameraPos);   // LIGHT connectivity
+mcw_Air       mcw_readAir      (vec3 worldPos, vec3 cameraPos);   // AIR connectivity
+mcw_LightCell mcw_readLightCell(vec3 worldPos, vec3 cameraPos);
+float         mcw_occRegionNow();                                 // window width, default 96
 ```
 
-The window is 96 blocks square, so the two argument forms return `known = false` beyond 48 blocks from the camera on either axis. If you are shading something continuous and a hard edge would show, fade with `mcw_trustOccupancy` instead of branching on `known`.
+One-argument forms exist and **cannot bounds check**. `mcw_Voxel` is stopped by `solid` alone, so
+glass reads outdoors `mcw_Air` by `solid` **or** `support`, so glass seals. `mcw_Air.depth` is
+breadthfirst, so its negative gradient points at the opening.
 
-**`known == false` is a real answer and it is not "empty".** It means the volume cannot speak for this position. This is a failsafe so you don't read it as air which would cause some breakage.
 
----
+## `mcw_data` - needs all three lines
 
-### Wind in Caves
-
-The field is a heightmap: an interior column reads as its own rooftop and the shelter term is floored, so **it cannot answer "no wind" underground** and cave foliage reacts to a surface storm. You cannot tune around it, because the dial you would turn down is the one making the surface work.
-
-`mcw_caveCalm(blockCenter)` answers it off the air pair: 1 outdoors, falling toward `MCW_CAVE_DRIFT` as you go in. **Applied for you inside every response**, so nothing changes at your call sites.
-
-| define | default | what it does |
-| --- | --- | --- |
-| `MCW_CAVE_CALM` | `0.0` | strength, 0..1. **Zero, so nothing changes until you ask.** At 0 the voxel read folds away as dead code |
-| `MCW_CAVE_SPAN` | `8.0` | blocks of air from daylight before the wind is fully gone |
-| `MCW_CAVE_DRIFT` | `0.02` | what is left deep inside. Zero reads as no motion at all |
-
-Needs `mcwind.occupancy`. Without it every read is unknown and the gate answers 1.0 everywhere: a missing channel is no gate, never a lockdown. This solution leaves the door open for my future cave wind behavior.
-
-### Gusts, and Gusts Arriving
-
-`mcw_gustRise(cellXZ, mcw_windPhase)` is the leading edge of a front: 0 in steady wind, positive while the gust builds, never negative. It is what makes an arrival read as an arrival rather than the wind just being stronger.
-
-The vine responses take it behind two defines, both **`0.0` by default** so your vines are byte-identical until you set them:
-
-| define | default | what it does |
-| --- | --- | --- |
-| `MCW_VINE_GUST` | `0.0` | 0..1, how far the hanging swing blends from the smoothed gust to the live one |
-| `MCW_VINE_SURGE` | `0.0` | how hard the leading edge shoves. `mcw_grassPush` uses 1.8 on the same term |
-
-### Hanging Lanterns and Chains
-
-Lantern hanging swings, chain hanging swings, and chains with a lantern hanging from it swings together. `mcw_pendantSwing` decides which by reading the world, so it needs `mcwind.occupancy = true`.
-
-```glsl
-// one material id for the lantern AND the chain, no argument between them
-position.xyz += mcw_pendantSwing(worldPos, blockCenter);
-```
-
-**Give them ONE id.** They take the same call with the same arguments and do not differ, so a second id is only a second place for them to drift apart. Shipping them split is how you get a floting lanter.
-
-**Tag the STATE, not the block.** A lantern on the floor is bolted to the floor and a chain lying along x or z is a strut between two walls.
-
-**Lanterns have mass.** so they behave
-
-Rocking between gusts is derived by noise so it doesn't appear like a canned animation.
-
-It takes wind to cause the lantern to lean, a lot more than vines. Doubling the wind speeds increases lean by about 3 degrees.
-
-The shove only happens on a gust front. This keeps lanterns with a little more memory as the wind shifts due to mass.
-
-**`MCW_PENDANT_FRONT` is in gust per SECOND.** The slope of the smoothed gust sits at 0.014 per second half the time and only reaches 0.066 in the top. So one per-second threshold means the same physical wind event for a two-link hang and a ten-block one. Per swing instead and a long chain is shoved by ordinary breathing while a short one ignores a storm.
-
-**A LONGER CHAIN SWINGS SMALLER, NOT BIGGER.** The swing you see is one angle times each vertex's own drop below the anchor, so an angle that ignored the length would have a ten block chain move ten times as far as a one block hang. The angle therefore falls by the square root of the strand length, the same root the period rises by: a longer pendulum is a slower one, and a slower one takes less out of a broadband gust field. The bottom of a ten block chain ends up moving about three times as far as a one block hang rather than ten times.
-
-**`MCW_PENDANT_MEMORY` is in SWINGS rather than seconds** for the same class of reason. Tying the history window to the pendulum's own period keeps the kernel sampled the same number of times per swing, so a short hang reads as a crisp fast swing instead of as aliased noise.
-
-| define | default | what it does |
-| --- | --- | --- |
-| `MCW_PENDANT_FRONT` | `0.08` | LEGACY. Only read under `MCW_PENDANT_LEGACY_DRIVE` since 1.1.18 |
-| `MCW_PENDANT_SWAY` | `1.0` | how far a front throws it once it has noticed one |
-| `MCW_PENDANT_IDLE` | `1.0` | the rock it rests in between fronts. Zero hangs it dead still |
-| `MCW_PENDANT_HANG` | `1.0` | the steady angle the wind holds it at |
-| `MCW_PENDANT_PERIOD` | `1.15` | seconds for one swing out and back, for a strand one block long. Longer strands are slower by the square root of their length, and swing through a smaller angle by the same root |
-| `MCW_PENDANT_DAMP` | `0.20` | the damping ratio, and the mass dial since 1.1.18. Below 1.0 it oscillates; smaller keeps going longer. Was a tap-weighting exponent at `0.85`, so the number is not comparable across that release |
-| `MCW_PENDANT_MEMORY` | `1.3` | LEGACY. Only read under `MCW_PENDANT_LEGACY_DRIVE` since 1.1.18 |
-| `MCW_PENDANT_TAPS` | `5` | LEGACY. Only read under `MCW_PENDANT_LEGACY_DRIVE` since 1.1.18 |
-| `MCW_PENDANT_MODES` | `6` | how many wind frequencies the swing answers, 0.4 to 12 rad/s. The only one that costs frames per vertex. New in 1.1.18 |
-| `MCW_PENDANT_RADIUS` | `0.75` | HOW FAR IT MAY TRAVEL, in blocks, measured at the bottom of the strand. New in 1.1.17, raised from `0.35` in 1.1.18 |
-| `MCW_PENDANT_KNEE` | `0.6` | the fraction of that bound where it starts easing off. New in 1.1.17 |
-
-`MCW_PENDANT_LEAN_MAX` and `MCW_PENDANT_SWAY_MAX` cap the two angles inside the helper. Do not scale the result again outside. The cap is there so a cranked dial cannot lay a lamp flat.
-
-**`MCW_PENDANT_RADIUS` is the third bound and the only one in BLOCKS.**
-
-**You may scale it.** The value you set is multiplied by `mcw_dialPendantRadius`, which is the player's own dial and reads `1.0` when no provider is present, so your number stands on its own and a player who thinks a lamp swings too far can still say so without editing your pack.
-
-`mcw_pendantHang(blockCenter, below, strand)` is the bare pendulum if you already know your own anchor, and `mcw_pendantHold` and `mcw_pendantDrive` are the parts if you want them. Every form takes an optional trailing `float stiffness`, forwarding `MCW_PENDANT_STIFF` when omitted.
-
-### Moving the Light With It
-
-```glsl
-// wherever your pack writes a block light into its voxel grid
-vec3 lightPos = blockCenter + mcw_pendantLight(blockCenter);
-```
-
-One call, one argument. A light voxelization pass has no vertex and no entity id, so anything more is work you should not have to do. It is the same swing the mesh takes, sampled at the block center because that is where the flame sits, so the glow and the geometry cannot disagree. Do not compute it a second way.
-
-If your pack voxelizes block light, which most packs with colored lighting do, this moves it and you are done. If it doesn't, keep `MCW_PENDANT_HANG` modest so the mismatch stays under notice.
-
-## 5\. Uniforms
-
-**You don't need to declare `frameTimeCounter`, `rainStrength` or `worldTime`.** The engine declares them, and only the ones the translation unit does not already have so it cannot collide with your own.
-
-**If you set `mcwind.volume = true` you don't need to declare `cameraPosition` either**, for the same reason: the volume half asks for it and the engine adds it if your translation unit does not already have it.
-
-**Everything else your own code uses is still yours to declare**, exactly as you already would.
-
-Vertex prerequisites are still yours, and all of them fail if they're wrong: absolute world coordinates, `at_midBlock` clamped to +/- 2.0 on block id.
-
----
-
-## 6\. Tuning
-
-**Every dial is a `#define` and they are `#ifndef` guarded.** anything defined **above** the include wins:
-
-```glsl
-#define MCW_LEAF_AMP 0.8
-#define MCW_LEAF_INERTIA 1.2
-#include "/mcwind/mcwind.glsl"
-```
-
-**Define below the include and it does nothing.** That is the only way to get this wrong.
-
-### A Habit to Follow
-
-Give the player sliders and have them keep your name:
+Optional - `mcw_readOccBaseY()` and `mcw_turbulenceAmount()` already give you the same values.
 
 ```properties
-sliders = MYPACK_LEAF_AMP
-screen.CANOPY = MYPACK_LEAF_AMP
+iris.features.optional = ssbo
+bufferObject.12 = 16
+mcwind.dataBuffer = 12
 ```
 
-```glsl
-#define MYPACK_LEAF_AMP 0.5 // [0.0 0.2 0.35 0.5 0.8 1.0]
-#define MCW_LEAF_AMP MYPACK_LEAF_AMP
-#include "/mcwind/mcwind.glsl"
-```
+You declare the block. Only the offsets are the contract. `0` version 1.0, `4` occupancy base Y or
+`-1.0e6`, `8` 1.0 when published, `12` turbulence 0..1.
 
-Only one line per dial touches default so the defaults moving will never change your look. Make sure an option exists in **both** `sliders` and a `screen.*` or it becomes unreachable.
+## Frost - needs `mcwind.field`
 
-### The Leaf/Canopy Dials
+**WORK IN PROGRESS. Names and behavior may both move. Do not ship against it.** The whole family
+is here to be looked at and argued with, not built on; it is being actively reshaped and the 11900
+gate buys you presence, not stability.
 
-| dial | default | what it does |
-| --- | --- | --- |
-| `MCW_LEAF_AMP` | 0.5 | master canopy amplitude |
-| `MCW_LEAF_LEAN` | 0.90 | how far the canopy holds over downwind |
-| `MCW_LEAF_STEADY` | 0.24 | leans continuously vs waits for gusts. If turning LEAN up does nothing, this is why |
-| `MCW_LEAF_BOUNCE` | 1.0 | the overshoot spring after a gust. 0 removes the snap |
-| `MCW_LEAF_INERTIA` | 2.6 | how long a tree takes to notice a gust and to forget one |
-| `MCW_LEAF_CALM` | 0.45 | rustle in still air. 0 is a frozen canopy |
-| `MCW_LEAF_GUST` | 1.45 | rustle in wind. The other end of the same fade |
-| `MCW_LEAF_CHURN` | 1.0 | size of the fine rustle. Peak is about one texel at 1.0 |
-| `MCW_LEAF_STIR` | 0.24 | how far the rustle may fade at the bottom of its breath. 0 lets it stop dead |
-| `MCW_LEAF_IDLE` | 0.055 | wander in dead calm |
-| `MCW_LEAF_CLING` | 0.45 | how hard the trunk holds its leaves |
-| `MCW_LEAF_REACH` | 4.0 | distance from wood at which a leaf is fully free |
-| `MCW_LEAF_FLOOR` | 0.4 | the least a leaf may move however close to the trunk |
-| `MCW_FROND_BEND` / `DROOP` / `EXPOSE` / `TIP` | 1.0 / 1.0 / 0.5 / 1.5 | geometry reaching outside its own block: ferns, palms, bushy-leaf packs |
-
-`MCW_GRASS_AMP`, `MCW_GRASS_IDLE`, `MCW_GRASS_CHURN`, `MCW_GRASS_INERTIA`, `MCW_HONAMI`, `MCW_BREEZE`, `MCW_SWELL`, `MCW_EDDY`, `MCW_DRAFT`, `MCW_STYLE`, `MCW_FIRE_LEAN`, `MCW_FIRE_FLICKER`, `MCW_FIRE_INERTIA`, `MCW_STALK_BEND`, `MCW_STALK_SPAN`.
-
-**Vines got their own big happy family.** Eighteen dials covering both directions, because a vine climbing a wall and a vine hanging off a ceiling need different behaviors: `MCW_VINE_STIFF`, `MCW_VINE_SWING`, `MCW_VINE_ANCHOR`, `MCW_VINE_PEEL`, `MCW_VINE_SEARCH`, `MCW_VINE_HELD`, `MCW_VINE_HANG`, `MCW_VINE_HANG_SPAN`, `MCW_VINE_LOOSEN`, `MCW_VINE_FULL`, `MCW_VINE_REACH`, `MCW_VINE_BLIND`, `MCW_VINE_DANGLE`, `MCW_VINE_DANGLE_MAX`, `MCW_VINE_FREE`, `MCW_VINE_DRIFT`, `MCW_VINE_RISE_STIFF`, `MCW_VINE_RISE_BLIND`.
-
-**`MCW_LEAF_WELD_MISS` (1.0) is the one to know about.** It is what `mcw_leafWeld` answers when it cannot find any wood in the column.
-
-**`MCW_LEAF_REACH`, `MCW_LEAF_FLOOR` and `MCW_LEAF_CLING` are the weld** it should help with anchoring leaves to the trunk. Flattening makes the canopy stiff and rigid and slide off the tree. Looks like a bug like that.
-
-**`MCW_LEAF_COHERENCE` defaults to the player's own mod setting.** You can override theirs with a constant.
-
-Grass, wind and fire have the same shape as the canopy dials above.
-
-Rain adds `MCW_RAIN_LEAN` (3.0), `MCW_RAIN_FALL` (1.0) and `MCW_RAIN_MAX` (3.0).
-
-Vines add the eighteen `MCW_VINE_*` dials, and leaves add `MCW_LEAF_WELD_MISS`.
-
-The fog and smoke half adds `MCW_VOL_REF`, `MCW_VOL_GROUND`, `MCW_VOL_SHEAR`, `MCW_VOL_FALLBACK`, `MCW_VOL_EPS`, `MCW_VOL_JITTER`, `MCW_VOL_DRIFT`, `MCW_VOL_CURL`, `MCW_VOL_CURL_ANCHOR` and the four `MCW_VOL_LIFT*` dials. The weather half adds `MCW_WX_EDGE`, `MCW_WX_SNOW_BAND`, `MCW_WX_MAX_CELLS` and `MCW_WX_NO_UNIFORMS`.
-
-**73 overridable dials in all**, counting every `#ifndef` guarded define across the four halves: 56 in the field half, 13 in the fog and smoke half, 4 in the weather half, and none in the marker file's own decode. Which of them exist in your pack depends on which directives you set, so a dial from a half you did not ask for is simply not there.
-
----
-
-## 7\. Reading the Log
-
-| line | meaning |
+| call | returns |
 | --- | --- |
-| `MCWIND injected N lines into /mcwind/mcwind.glsl: the channel decode and the foliage responses` | working |
-| `...: the channel decode only` | you did not set `mcwind.field = true`, so `mcw_leafSway` is not there |
-| `this pack ships no /mcwind/mcwind.glsl` | your marker is missing or in the wrong directory |
-| `MCWIND ... defined for this pack, because the header was INJECTED into it` | the define agrees with reality |
-| `MCWIND injection failed and was skipped` | my bug. Your pack still loads and takes its `#else` |
+| `mcw_frostHeading()` | `vec2`, the eased prevailing heading frost answers to |
+| `mcw_frostFlow(vec2 heading, float lift)` | `vec3`, that heading plus a vertical |
+| `mcw_frostMask(vec3 n, float h, vec2 lm, vec3 flow[, float cling])` | `float` 0..1 |
+| `mcw_frostRoll(vec3 n, vec3 worldPos, vec3 flow[, vec2 run])` | `float`, the gradient across the face |
+| `mcw_frostFaceRun(vec3 blockCenter, vec3 n, vec3 flow)` | `vec2`, face blocks upwind and the whole run. **New, name provisional** |
+| `mcw_frostRunAt(vec3 worldPos, vec3 blockCenter, vec3 n, vec3 flow, float back)` | `float`, this vertex along that run. **New, name provisional** |
+| `mcw_frostTangent(vec3 n, vec3 flow)`, `mcw_frostRollAt(float along, float face)` | the terms behind the gradient. **New, names provisional** |
+| `mcw_frostShelter(vec2 lm)`, `mcw_frostMelt(vec2 lm)` | the two lightmap terms |
+| `mcw_frostThaw(vec3 worldPos)` | melt from the heat field |
+| `mcw_frostFacing`, `mcw_frostWindward`, `mcw_frostPool` | the terms behind the mask |
+| `mcw_frostTint(vec3 worldPos)` | procedural cool-to-white variance |
+| `mcw_frostDrift(vec3 worldPos)` | where drifting frost piles, on `MCW_FROST_DRIFT` |
+| `mcw_frostHasSprite()`, `mcw_frostSpriteUV(vec3 worldPos, vec3 n)` | the `block/snow` atlas rect, triplanar |
 
----
+Pass a geometric normal and `0.0` height for the flat answer; pass the mapped normal and the LabPBR
+height and the lows fill. Call `mcw_frostHeading()` once per vertex, not per fragment.
 
--   **Iris only.**
--   **`shaders.properties` is yours.**
--   **A new channel needs a new `#ifdef` from you.**
--   **Injection is at pack load.**
+**`mcw_frostRoll` spreads ONE gradient across a whole flat run**, rather than a band stamped once
+per block: full where the weather reaches the run first, thinning to `MCW_FROST_TAPER` at the far
+end, with the incidence angle setting the slope rather than a width in texels. `MCW_FROST_ROLL` is
+the head of the run that stays solid before the fade starts, `MCW_FROST_STEPS` quantizes the fade,
+and `MCW_FROST_SPAN` is the fallback period.
+
+To get the measured extent, call `mcw_frostFaceRun` **once per vertex** with the block center, carry
+`vec2(mcw_frostRunAt(...), run.y)` down as a varying, and hand it to the four-argument
+`mcw_frostRoll`. It needs `MCW_OCCUPANCY` and the occupancy channel. The three-argument form takes
+no run and sweeps a triangle along the wind on a world-space period, so it never restarts at a block
+boundary either, it simply is not fitted to the wall. `MCW_FROST_RUN_STEPS` is how far the march
+looks, in blocks each way.
+
+## Dials
+
+144 dials and 9 switches, all `#ifndef` guarded. **Define above the include or it does nothing.**
+
+| family | dials and defaults |
+| --- | --- |
+| Canopy | `MCW_LEAF_AMP` 0.5, `_LEAN` 0.90, `_STEADY` 0.24, `_BOUNCE` 1.0, `_INERTIA` 2.6, `_CALM` 0.25, `_GUST` 1.45, `_CHURN` 1.0, `_STIR` 0.24, `_IDLE` 0.055, `_CLING` 0.45, `_REACH` 4.0, `_FLOOR` 0.4, `_WELD_MISS` 1.0, `_COHERENCE` |
+| Fronds | `MCW_FROND_BEND` 1.0, `_DROOP` 1.0, `_EXPOSE` 0.5, `_TIP` 1.5 |
+| Grass, wind | `MCW_GRASS_AMP` 0.5, `_IDLE` 0.046, `_CHURN` 1.0, `_INERTIA` 0.25, `_TALL` 1.0, `MCW_HONAMI`, `MCW_BREEZE`, `MCW_SWELL`, `MCW_EDDY`, `MCW_DRAFT` 0.5, `_CALM`, `MCW_STYLE` |
+| Fire, stalks | `MCW_FIRE_LEAN`, `_FLICKER`, `_INERTIA`, `MCW_STALK_BEND`, `_SPAN` |
+| Rain | `MCW_RAIN_LEAN` 3.0, `_FALL` 1.0, `_MAX` 3.0 |
+| Vines | 20, `MCW_VINE_STIFF` 1.0 .. `MCW_VINE_RISE_BLIND`, plus `MCW_VINE_GUST` 0.0, `MCW_VINE_SURGE` 0.0, `_PEEL` 0.0, `_ANCHOR` 0.0 |
+| Caves | `MCW_CAVE_CALM` 0.0, `_SPAN` 8.0, `_DRIFT` 0.02, `_AIR` 0.0, `_BORE` 0.45, `_DRAUGHT` 0.75, `_EDGE` 6.0, `_PROBE` 2.0, `_RATE` 0.005236 |
+| Volume | `MCW_VOL_REF` 24.0, `_GROUND` 0.35, `_SHEAR` 0.30, `_CURL` 0.0, `_CURL_ANCHOR` 16.0, `_LIFT` 1.0, `_LIFT_SPAN` 3.0, `_LIFT_FADE` 24.0, `_LIFT_MAX` 1.0, `_FALLBACK`, `_EPS`, `_JITTER`, `_DRIFT` |
+| Weather | `MCW_WX_EDGE` 0.55, `_SNOW_BAND` 12.0, `_MAX_CELLS` 8 |
+| Gust shape | `MCW_GUST_STREAK` 1.0, `_WARP` 0.0, `_MIN` 0.0, `_MAX` 1.0 |
+| Pendant | `MCW_PENDANT_PERIOD` 1.15, `_DAMP` 0.20, `_STIFF` 1.0, `_SWAY` 1.0, `_SWAY_MAX` 0.26, `_LEAN_MAX` 0.20, `_IDLE` 1.0, `_HANG` 1.0, `_KNEE` 0.6, `_MEMORY` 1.3, `_FRONT` 0.08, `_MODES` 6, `_TAPS` 5, `_SEARCH` 20, `_RADIUS` 0.75, `_WEATHER` 0.0 |
+| Nether | `MCW_NETHER_AIR` 0.0, `_BREATH` 1.0, `_PERIOD` 64.0, `_SWIRL` 0.85, `_CHURN` 1.0, `_SOFT` 0.25, `_PULSE` 0.55, `_PLUME` 9.0, `_DRAW` 1.0, `_REACH` 40.0, `_ROOF` 128.0 |
+| Soul sand | `MCW_SOUL_DRAG` 1.0, `_DECK` 6.0, `_BACK` 0.85 |
+| Odds | `MCW_PORTAL_PULL` 0.9, `_REACH` 15.0, `MCW_ROOM_CALM` 0.97, `MCW_WAVE_END` 160.0 |
+| Frost | `MCW_FROST_DRIFT` 0.0, `_DRIFT_KEEP` 0.35, `MCW_FROST_COVER` 1.0, `_CLING` 0.3, `_POOL` 0.75, `_WIND` 0.7, `_LAG` 180.0, `_TAPS` 5, `_SKY` 0.75, `_MELT` 0.45, `_GRAIN` 8.0, `_THAW` 1.0, `_THAW_REACH` 6.0, `_THAW_C` , `_THAW_SPAN` , `_ROLL` 0.1875, `_SPAN` 2.0, `_STEPS` 16.0, `_TAPER` 0.3, `_SPREAD` 0.5, `_BITE` 0.25, `_RUN_STEPS` 12 |
+
+Name your sliders `MYPACK_*` and assign them to `MCW_*` above the include.
+
+`mcw_frostRoll` spreads one gradient across a whole flat run, rather than a band stamped once per block: full where the weather reaches the run first, thinning to `MCW_FROST_TAPER` at the far end, with the incidence angle setting the slope rather than a width in texels. `MCW_FROST_ROLL` is the head of the run that stays solid before the fade starts, `MCW_FROST_STEPS` quantizes the fade, and `MCW_FROST_SPAN` is the fallback period. **This is WIP and is set to change.**
+
+Declare `MCW_PENDANT_RADIUS` once. The resonator board and closed form read the number
+independently. They will only agree on a lantern swing while both see the same number.
+
+The Nether *breathe* feature is not ideal at the moment and needs work. This makes the Nether feel
+like a lung breathing in and out. Both fold into `mcw_windAt` so you get it without calling
+anything, defaulted to off - and while WindLink is installed the mod drives it and these defines do
+nothing.
+
+`MCW_GUST_*` reshapes the gustfield. `STREAK` stretches a gust along the wind, so gusts stop
+crossing the world against the grain. `WARP` bends the lattice. `MIN` and `MAX` set the range their
+strength spans. *Defaults are the old field.*
+
+## Compatible mods
+
+
+
+| mod | what this wind moves |
+| --- | --- |
+| BetterSmoke | campfire smoke. Their own sliders stay the carrier |
+| Physics Mod | cloth lean and flutter, debris bodies, their smoke, their rain and snow, the wind sound |
+| Grassier Grass | blade lean, on both their core-shader path and their Iris compute path. Their entity trail stays theirs and takes a scale from us, nothing more |
+| Fancy World Animations | lantern and chain swing, through the `SwingDrivers` hook contributed upstream for it |
+| Serene Seasons | nothing - it drives US. Its calendar sets the season phase, and its foliage tint wins over the pack's own SEASONS recolor |
+
+The one that reaches into a pack is `mcw_seasonModOwnsColor()`. True means a season mod owns foliage
+tint and your own SEASONS recolor should stand down; leave both on and the recolor lands twice.
+
+## Traps
+
+| do not | because |
+| --- | --- |
+| define a dial below the include | it does nothing |
+| use `at_midBlock` on a block entity | it is zero outside the terrain vertex format. Use `floor(worldPos) + 0.5` |
+| branch on `known` at a visible edge | use the matching `mcw_trust*` |
+| use the one-argument `mcw_readVoxel` outside the window | it aliases onto another column and answers `known = true` |
+| difference `mcw_wallDistance`, `mcw_groundHeight` or `mcw_flowAt` | all piecewise constant. Pass them to the 5-argument `mcw_windAt` |
+| put `adv.a` first in the `mix` | `weightA` is `a`'s weight |
+| take the rain weight from `texcoord.y` | vanilla scrolls the V |
+| sample fog at block center | `mcw_windAt` needs true world position |
+| add a second block id for a block you map | Iris `putIfAbsent`, first claim wins. It must come OFF the old line |
+| copy the pendant tuning | board and text agree only while `MCW_PENDANT_RADIUS` is declared once |
+| ship against `mcw_readSeason`, `mcw_readVent` or `mcw_frost*` | one is UNSTABLE, one is provisional, one is WIP |
+| gate on the PlunderEngine or WindLink mod version | those are for players and the launcher and move independently. `MCWIND_PROVIDER_VERSION` is the only number that tracks this API |
+| tune `MCW_NETHER_*` with WindLink installed | the mod drives that family unconditionally and the defines are the fallback for when nothing does. They are not dead code, they are just not yours to set here |
+| read `MCW_GUST_MIN`/`_MAX` as a width | they bound the gust's STRENGTH. `mcw_dialGustWidth` is a different uniform and a different idea |
+| leave `mcwind.vine`, `.pendant` or `.floater` unwritten because you never call them | they default ON and cost their loops in every program the header reaches, a bloom composite included. If you do not call the family, write the `false` line |
+| optimize the header before counting your programs | set `enableDebugOptions=true` in `iris.properties`, reload, and count `patched_shaders/`. The saving is per program, so the count is the multiplier |
+| sample grass per vertex | it shears the blades apart. Grass samples at the block center; leaves are the ones that sample per vertex |
+
+## Log lines
+
+| line | means |
+| --- | --- |
+| `injected N lines ...: the channel decode and the foliage responses` | working |
+| `...: the channel decode only` | no `mcwind.field = true` |
+| `this pack ships no /mcwind/mcwind.glsl` | marker missing or misplaced |
+| `MCWIND injection failed and was skipped` | my bug. Your pack takes its `#else` |
+| `mcw_data is opted in at binding N` | the buffer is filled |
+| `a 16 byte buffer is declared at binding 12 but this pack has not opted in` | add `mcwind.dataBuffer = 12`, or ignore it if the buffer is yours |
+| `... and declared M bytes there` | `bufferObject.N` is the wrong size. It is 16 |
+| `... and declared no buffer there` | directive written, `bufferObject.N` missing |
+| `mcwind.dataBuffer ... is not a binding index` | you wrote `true` |
+
+Iris only. `shaders.properties` is yours. A new channel needs a new `#ifdef` from you.

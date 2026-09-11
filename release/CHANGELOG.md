@@ -1,25 +1,28 @@
 # Changelog
 
-## 1.1.20-beta-1 
-Change log and reference docs incoming, test performance for now.
+## 1.1.20
 
-## 1.1.20-beta
+`MCWIND_PROVIDER_VERSION` **11900**
 
-`MCWIND_PROVIDER_VERSION` **11700**, was 11600.
+Fourteen new callable symbols, none removed: a 1.1.19 pack compiles unchanged. The `mcw_frost*` family ships too but is **WIP** - names and behavior are both still moving, so do not build on it.
 
-Fourteen new symbols and none removed: `mcw_readFloater`, `mcw_floaterCount`, `mcw_floaterN`, `mcw_floaterA`, `mcw_floaterB`, `mcw_Floater`, `MCW_FLOATER_MAX`, `mcw_readCanopy`, `mcw_Canopy`, `mcw_seasonOwner`, `mcw_seasonModOwnsColor`, `mcw_dayTicks`, `mcw_dayLength`, `mcw_dialLilyTurn`.
+**Requires PlunderEngine `0.1.20`.** Built three times, and the jar names say which: `+mc26.2`, `+mc26.1.2`, `+mc1.21.11`. Take the pair that matches your game. The two ports carry everything below except the Particle Rain integration.
 
-**WindLink requires PlunderEngine `0.1.20-beta`, and that is what this beta ships.** The engine jar and the WindLink jar carry different numbers because they version independently, not because one is newer than the other.
+-   **Particle Snow.** Flakes arrive from upwind instead of falling out of the sky, spindrift tears off trees, roofs and the ground crust, and boots kick snow. Vanilla or Particle are options in mod menu.
+-   **Snow on a leaf moves with the leaf**, over `mcw_readCanopy`.
+-   **Leaves float, gather at shorelines, and float on water.** `mcw_readFloater` publishes where floating debris is and how long it has been there, so a pack can sync the floatation with it's waves.
+-   **A sealed room can tell it's sealed.** `mcw_readVent` publishes the interior draft (WIP).
+-   **The ground under you sets the wind.** A snowy peak is not a sheltered valley.
 
--   **Physics Mod rides the same wind.** Grass, cloth, particles and debris all follow the same field. Install both and it happens there is nothing to configure. **Two things it doesn't reach, its volumetric smoke and its fire read no wind, and anything hanging under a solid block sits still because its own shelter test calls that indoors.** Both are Haubna's.
--   **Snow blows instead of falling straight down.** Spindrift tears off trees and rooftops with snow sheets, ground spindrift as well, and the drift arrives on the gust's wind speed increase. Walking kicks powder off the snow as you walk.
--   **Snow lying on a canopy moves with the canopy.** Column's top leaf published in `mcw_ground` in the B channel. Snow ontop of leaves moves with the canopy.
--   **A floating leaf sits on your water rather than through it.** `mcw_readFloater` publishes where floating debris is and how long it has been there. This alows a pack to bob it and adjust it's placement according to the motion of the ocean.
--   **Serene Seasons owns the season when it is installed.** Its calendar and its foliage color win. `mcw_seasonOwner` says who is deciding.
--   **Particle based snow** Wind reactive snow with individual particles spawned. Density and weight setting sin the menu.
--   **`mcw_dayTicks` and `mcw_dayLength` publish the real length of a day.** A season mod that varies day length no longer slides the wind's day and night rhythm out of phase with the sun it is supposed to follow.
--   **Lily pads turn with the wind**, on `mcw_dialLilyTurn`.
+-   **`mcw_draftDown`** carries the vertical half of the draft, for flier downwash.
+-   **Gust shape is adjustable:** `MCW_GUST_STREAK`, `_WARP`, `_MIN`, `_MAX`. The defaults are the old shape.
+-   **The Nether has an experimental wind pattern**. Off by default.
+-   **Physics Mod, Grassier Grass an Fancy World Animations wind unification**, each with a toggle on the Mods screen. FWA's lanterns swing through the `SwingDrivers` hook contributed as a PR for it.
+-   **Serene Seasons owns the season when installed**, calendar and foliage color both; `mcw_seasonOwner` says who is deciding. `mcw_dayTicks` and `mcw_dayLength` keep the wind in phase when a season mod varies the day.
+-   **`/windlink heading`** turns the weather by hand. **Lily pads turn with the wind.**
 
+
+- **Peaks blow harder** than a valley.
 ## 1.1.19
 
 `MCWIND_PROVIDER_VERSION` **11500**, was 11400.
