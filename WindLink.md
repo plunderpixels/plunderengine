@@ -59,6 +59,7 @@ A fragment program does no displacement. Setting `MCW_MOTION_OFF` there sheds ab
 | `11700` | `mcw_readCanopy`, `mcw_readFloater`, `mcw_seasonModOwnsColor`, `mcw_dayTicks`, `mcw_dialLilyTurn` |
 | `11800` | `mcw_readVent`. **Provisional. Names may move. Do not ship against it** |
 | `11900` | `mcw_waveFade`, `mcw_waveFadeTo`, `mcw_headingLock`, and the `mcw_frost*` family, which is **WIP and not stable**. Frost's contents were folded into 11800 while that was unpublished, so gate frost on `11900`: no build carrying a `mcw_frost` symbol answers lower |
+| `12000` | `mcw_readWaterSmooth` |
 
 ## Structs
 
@@ -77,7 +78,8 @@ struct mcw_Draft     { bool known; vec2 push; float down; };
 struct mcw_Ground    { bool known; float y; float loose; };
 struct mcw_Canopy    { bool known; float y; };                // 11700
 struct mcw_Heat      { bool known; float heat; float baseY; };
-struct mcw_Water     { bool known; float open; float surfaceY; float cls; float shoreDist; };
+struct mcw_Water     { bool known; float open; float surfaceY; float cls; float shoreDist; };  // open 0..1, 0 at the waterline. Per-block: see Traps
+struct mcw_WaterSmooth { bool known; float open; float surfaceY; };                            // 12000. open and surfaceY FILTERED
 struct mcw_Impulse   { bool known; vec2 pos; float age; float strength; vec2 dir; float seed; float size; };
 struct mcw_Floater   { bool known; vec2 pos; float surfaceY; float since; float seed; };   // 11700
 struct mcw_Voxel     { bool known; bool solid; bool sky; bool support; float depth; };     // depth 0..31, LIGHT
@@ -106,6 +108,7 @@ mcw_Ground  mcw_readGround(vec2 worldXZ);
 mcw_Canopy  mcw_readCanopy(vec2 worldXZ);      // needs MCW_GROUND_WIDE
 mcw_Heat    mcw_readHeat(vec2 worldXZ);
 mcw_Water   mcw_readWater(vec2 worldXZ);
+mcw_WaterSmooth mcw_readWaterSmooth(vec2 worldXZ);   // 12000. known is wider: water NEAR here
 mcw_Vent    mcw_readVent();                    // provisional
 int         mcw_impulseCount();
 mcw_Impulse mcw_readImpulse(int i);
@@ -373,6 +376,8 @@ tint and your own SEASONS recolor should stand down; leave both on and the recol
 | leave `mcwind.vine`, `.pendant` or `.floater` unwritten because you never call them | they default ON and cost their loops in every program the header reaches, a bloom composite included. If you do not call the family, write the `false` line |
 | optimize the header before counting your programs | set `enableDebugOptions=true` in `iris.properties`, reload, and count `patched_shaders/`. The saving is per program, so the count is the multiplier |
 | sample grass per vertex | it shears the blades apart. Grass samples at the block center; leaves are the ones that sample per vertex |
+| build a shore ramp out of `shoreDist` | it is the raw 3-bit bucket and you will see the eight plateaus as contour lines. `open` is the same field blurred continuous, 0 at the waterline. Foam wants `1.0 - open` |
+| expect `mcw_readWater` to interpolate | the texture is bound LINEAR, but the reader samples at the block center, so every member comes back per-block. It is deliberate - `.b` is a class enum, `.a` a 3-bit bucket, and filtering is per-texture, not per-channel. For a filtered `open`/`surfaceY`, call `mcw_readWaterSmooth` |
 
 ## Log lines
 
