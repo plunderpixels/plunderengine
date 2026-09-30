@@ -12,7 +12,7 @@ Signatures and defaults. This is the whole reference.
 
 ## Directives
 
-In `shaders.properties`. The first eight are **off** until written; the last three are **on**.
+In `shaders.properties`. The first nine are **off** until written; the last three are **on**.
 
 | directive | value | effect |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ In `shaders.properties`. The first eight are **off** until written; the last thr
 | `mcwind.lightcells` | `true` | `mcw_readLightCell`. One texture image unit per program |
 | `mcwind.hangingsigns` | `true` | `MCW_MAT_HANGING_SIGN`. **Takes a block id you already use** |
 | `mcwind.flowfade` | `true` | `mcw_flowAt` fades at the window edge instead of cutting |
+| `mcwind.fieldlut` | `true` | the foliage responses tap a wind field the mod bakes once per block instead of evaluating it per vertex. One texture image unit per program |
 | `mcwind.dataBuffer` | **a binding index**, e.g. `12` | fills the `mcw_data` SSBO. Not `true` |
 
 | `mcwind.vine` | `false` | REMOVES the vine family. 3 unrolled loops of 20 voxel reads, per program |
@@ -46,7 +47,9 @@ A fragment program does no displacement. Setting `MCW_MOTION_OFF` there sheds ab
 
 ## Version gates
 
-`MCWIND_PROVIDER_VERSION` = `major*10000 + minor*100 + patch`. Release **11900** in 1.1.20. The 1.1.19 line answered 11500.
+`MCWIND_PROVIDER_VERSION` = `major*10000 + minor*100 + patch`. Release **12200** in 1.1.21. 1.1.20 answered 11900.
+Every build answers the same number: Fabric and NeoForge, Minecraft 26.2, 26.1.2, 1.21.11 and 1.21.1 all
+inject one header.
 
 | gate | first carries |
 | --- | --- |
@@ -58,8 +61,10 @@ A fragment program does no displacement. Setting `MCW_MOTION_OFF` there sheds ab
 | `11600` | `mcw_draftDown` |
 | `11700` | `mcw_readCanopy`, `mcw_readFloater`, `mcw_seasonModOwnsColor`, `mcw_dayTicks`, `mcw_dialLilyTurn` |
 | `11800` | `mcw_readVent`. **Provisional. Names may move. Do not ship against it** |
-| `11900` | `mcw_waveFade`, `mcw_waveFadeTo`, `mcw_headingLock`, and the `mcw_frost*` family, which is **WIP and not stable**. Frost's contents were folded into 11800 while that was unpublished, so gate frost on `11900`: no build carrying a `mcw_frost` symbol answers lower |
-| `12000` | `mcw_readWaterSmooth` |
+| `11900` | `mcw_waveFade`, `mcw_waveFadeTo`, `mcw_headingLock`, and a `mcw_frost*` family that 12000 replaced whole |
+| `12000` | `mcw_readWaterSmooth`, `mcw_readWindSample`, `mcw_trustSample`, `mcw_waveFadeShadow`, `mcw_waveEndNow`, `mcw_waveEndShadowNow`, and the rebuilt `mcw_frost*` family, still **WIP**. The wave, sample and frost calls reached builds before this number did, so gate them on `12000`: no release carrying them answers lower |
+| `12100` | `mcw_portalPush`, `mcw_portalCore`, `mcw_portalFalloff` |
+| `12200` | the portal breath, and a SIGNED portal strength: an overworld frame pulls, a Nether frame blows |
 
 ## Structs
 
@@ -80,6 +85,7 @@ struct mcw_Canopy    { bool known; float y; };                // 11700
 struct mcw_Heat      { bool known; float heat; float baseY; };
 struct mcw_Water     { bool known; float open; float surfaceY; float cls; float shoreDist; };  // open 0..1, 0 at the waterline. Per-block: see Traps
 struct mcw_WaterSmooth { bool known; float open; float surfaceY; };                            // 12000. open and surfaceY FILTERED
+struct mcw_Sample    { bool known; vec2 dir; float speed; float gust; };  // 12000. needs mcwind.fieldlut
 struct mcw_Impulse   { bool known; vec2 pos; float age; float strength; vec2 dir; float seed; float size; };
 struct mcw_Floater   { bool known; vec2 pos; float surfaceY; float since; float seed; };   // 11700
 struct mcw_Voxel     { bool known; bool solid; bool sky; bool support; float depth; };     // depth 0..31, LIGHT
@@ -110,6 +116,7 @@ mcw_Heat    mcw_readHeat(vec2 worldXZ);
 mcw_Water   mcw_readWater(vec2 worldXZ);
 mcw_WaterSmooth mcw_readWaterSmooth(vec2 worldXZ);   // 12000. known is wider: water NEAR here
 mcw_Vent    mcw_readVent();                    // provisional
+mcw_Sample  mcw_readWindSample(vec2 worldXZ);  // 12000. needs mcwind.fieldlut
 int         mcw_impulseCount();
 mcw_Impulse mcw_readImpulse(int i);
 int         mcw_floaterCount();                // 0..16
@@ -129,8 +136,21 @@ vec3        mcw_turbAt(vec3 p, float t, float component);
 float mcw_trustFlow(vec2 p, vec3 cam);   float mcw_trustGround(vec2 p, vec3 cam);
 float mcw_trustWood(vec2 p, vec3 cam);   float mcw_trustHeat(vec2 p, vec3 cam);
 float mcw_trustWater(vec2 p, vec3 cam);  float mcw_trustDraft(vec2 p, vec3 cam);
-float mcw_trustOccupancy(vec2 p, vec3 cam);
+float mcw_trustOccupancy(vec2 p, vec3 cam); float mcw_trustSample(vec2 p, vec3 cam);
 ```
+
+**Shorelines interpolate smoothly from 12000.** `mcw_readWater` returns one value per block, so foam
+or a shore ramp built on its `open` steps at every block edge. `mcw_readWaterSmooth` reads the same
+texture filtered between blocks and returns only the two channels that can be blended, `open` and
+`surfaceY`. The result is a continuous ramp from the waterline outward. Its `known` means water is
+near here, not that this column is water, so foam still reaches the bank.
+
+```glsl
+mcw_WaterSmooth w = mcw_readWaterSmooth(worldPos.xz);
+float foam = w.known ? (1.0 - w.open) * mcw_trustWater(worldPos.xz, cameraPosition) : 0.0;
+```
+
+Keep `mcw_readWater` for `cls` and `shoreDist`, which are an enum and a bucket and must not be blended.
 
 ## Foliage - needs `mcwind.field`
 
@@ -154,6 +174,9 @@ float mcw_caveAir (vec3 p, float calm);                    // the draught that c
 float mcw_windMag (vec3 blockCenter);                      // the field's magnitude at a block
 vec2  mcw_windDir (vec3 blockCenter);                      // and its direction
 float mcw_gustRise(vec2 cellXZ, float t);                  // 0 in steady wind, never negative
+vec2  mcw_portalPush(vec3 blockCenter, float heightWeight); // 12100. mcw_grassPush already adds it
+float mcw_waveFade(vec3 blockCenter, vec3 cameraPos);       // 1 near, 0 past the wave distance
+float mcw_waveFadeShadow(vec3 blockCenter, vec3 cameraPos); // 12000. the shadow pass's own distance
 float mcw_dayTicks();                                      // NOT always 24000
 #define mcw_windPhase                                      // seconds. Overridable
 ```
@@ -185,6 +208,21 @@ vec3 mcw_pendantDrive(vec2 smp, float t, float period, float damp);   // the raw
 
 **Sample at:** grass block center, leaves per vertex, fog true world position, block entities
 `floor(worldPos) + 0.5`.
+
+**Portal air** is a sphere around each frame: full strength inside `mcw_portalCore` blocks, fading to
+nothing over `mcw_portalFalloff` more, 3 and 3 by default. From 12200 the strength in `mcw_portals[i].w`
+is signed, so an overworld frame pulls toward itself and a Nether frame pushes away. With no frame in
+range `mcw_portalN` is 0 and the call costs one compare.
+
+**The wave distance is the player's** when WindLink is installed: its Performance tab sets the camera
+and shadow distances separately, and `mcw_waveEndNow()` and `mcw_waveEndShadowNow()` read them.
+Without the mod both fall back to `MCW_WAVE_END`.
+
+**`mcwind.fieldlut`** swaps the per-vertex field for one filtered tap: a grass vertex spends one texture
+read where it spent twenty-eight noise evaluations. The tap is the field as of WindLink's last bake,
+not this frame, so a gust updates in steps, and toward `MCW_SAMPLE_TRUST` (200 blocks) it fades back
+to the evaluated field. Without WindLink `mcw_readWindSample` answers `known = false` and nothing
+changes.
 
 ## Fog and smoke - needs `mcwind.volume`
 
@@ -266,45 +304,32 @@ You declare the block. Only the offsets are the contract. `0` version 1.0, `4` o
 
 ## Frost - needs `mcwind.field`
 
-**WORK IN PROGRESS. Names and behavior may both move. Do not ship against it.** The whole family
-is here to be looked at and argued with, not built on; it is being actively reshaped and the 11900
-gate buys you presence, not stability.
+**WORK IN PROGRESS, AND 1.1.21 REPLACED IT 100%.** None of the calls 1.1.20 listed here exist any
+more. Names and behavior may still move. Do not ship against it.
+
+It draws with two concept instead of a blend: the **lip**, the white strip vanilla already puts
+across the top of a snowy grass block's side, and the **plaster**, texels turning white in a fixed order
+and compared against coverage instead of faded. Coverage is `mcw_frostCover`, a uniform the mod
+integrates over time.
 
 | call | returns |
 | --- | --- |
-| `mcw_frostHeading()` | `vec2`, the eased prevailing heading frost answers to |
-| `mcw_frostFlow(vec2 heading, float lift)` | `vec3`, that heading plus a vertical |
-| `mcw_frostMask(vec3 n, float h, vec2 lm, vec3 flow[, float cling])` | `float` 0..1 |
-| `mcw_frostRoll(vec3 n, vec3 worldPos, vec3 flow[, vec2 run])` | `float`, the gradient across the face |
-| `mcw_frostFaceRun(vec3 blockCenter, vec3 n, vec3 flow)` | `vec2`, face blocks upwind and the whole run. **New, name provisional** |
-| `mcw_frostRunAt(vec3 worldPos, vec3 blockCenter, vec3 n, vec3 flow, float back)` | `float`, this vertex along that run. **New, name provisional** |
-| `mcw_frostTangent(vec3 n, vec3 flow)`, `mcw_frostRollAt(float along, float face)` | the terms behind the gradient. **New, names provisional** |
-| `mcw_frostShelter(vec2 lm)`, `mcw_frostMelt(vec2 lm)` | the two lightmap terms |
-| `mcw_frostThaw(vec3 worldPos)` | melt from the heat field |
-| `mcw_frostFacing`, `mcw_frostWindward`, `mcw_frostPool` | the terms behind the mask |
-| `mcw_frostTint(vec3 worldPos)` | procedural cool-to-white variance |
-| `mcw_frostDrift(vec3 worldPos)` | where drifting frost piles, on `MCW_FROST_DRIFT` |
-| `mcw_frostHasSprite()`, `mcw_frostSpriteUV(vec3 worldPos, vec3 n)` | the `block/snow` atlas rect, triplanar |
+| `mcw_frostMask(vec3 n, vec2 lm[, float canopy, float grip])` | `float` 0..1, how much of this face is white |
+| `mcw_frostLoad(vec3 n, float canopy, float grip)` | `float`, what the arriving weather lays on a face at that normal |
+| `mcw_frostLip(float topLoad, float rowFromTop, float rows)` | `float` 0 or 1, the top strip of a side face |
+| `mcw_frostOrder(vec2 texel)` | `float`, the order a texel turns white in. Compare it against coverage |
+| `mcw_frostShed(float push, float hash)`, `mcw_frostTip(...)`, `mcw_frostCanopyShed(float push)` | what a bend or a gust knocks off, and the wait before it settles back |
+| `mcw_frostBank(vec3 blockCenter)` | `float` from 1 up, more frost near the ground |
+| `mcw_frostArrive()`, `mcw_frostHeading()` | the direction the weather arrives from |
+| `mcw_frostShelter(vec2 lm)`, `mcw_frostMelt(vec2 lm)`, `mcw_frostThaw(vec3 worldPos)` | the sky, block light and heat terms |
+| `mcw_frostHasSprite()`, `mcw_frostSpriteUV(vec2 faceCoord)`, `mcw_frostSpriteSize()` | the frost sprite's atlas rect |
 
-Pass a geometric normal and `0.0` height for the flat answer; pass the mapped normal and the LabPBR
-height and the lows fill. Call `mcw_frostHeading()` once per vertex, not per fragment.
-
-**`mcw_frostRoll` spreads ONE gradient across a whole flat run**, rather than a band stamped once
-per block: full where the weather reaches the run first, thinning to `MCW_FROST_TAPER` at the far
-end, with the incidence angle setting the slope rather than a width in texels. `MCW_FROST_ROLL` is
-the head of the run that stays solid before the fade starts, `MCW_FROST_STEPS` quantizes the fade,
-and `MCW_FROST_SPAN` is the fallback period.
-
-To get the measured extent, call `mcw_frostFaceRun` **once per vertex** with the block center, carry
-`vec2(mcw_frostRunAt(...), run.y)` down as a varying, and hand it to the four-argument
-`mcw_frostRoll`. It needs `MCW_OCCUPANCY` and the occupancy channel. The three-argument form takes
-no run and sweeps a triangle along the wind on a world-space period, so it never restarts at a block
-boundary either, it simply is not fitted to the wall. `MCW_FROST_RUN_STEPS` is how far the march
-looks, in blocks each way.
+`mcw_frostMaskAt` and `mcw_frostLoadAt` take cover, arrival and stick as arguments, for a pack that
+integrates its own.
 
 ## Dials
 
-144 dials and 9 switches, all `#ifndef` guarded. **Define above the include or it does nothing.**
+139 dials and 9 switches, all `#ifndef` guarded. **Define above the include or it does nothing.**
 
 | family | dials and defaults |
 | --- | --- |
@@ -322,11 +347,9 @@ looks, in blocks each way.
 | Nether | `MCW_NETHER_AIR` 0.0, `_BREATH` 1.0, `_PERIOD` 64.0, `_SWIRL` 0.85, `_CHURN` 1.0, `_SOFT` 0.25, `_PULSE` 0.55, `_PLUME` 9.0, `_DRAW` 1.0, `_REACH` 40.0, `_ROOF` 128.0 |
 | Soul sand | `MCW_SOUL_DRAG` 1.0, `_DECK` 6.0, `_BACK` 0.85 |
 | Odds | `MCW_PORTAL_PULL` 0.9, `_REACH` 15.0, `MCW_ROOM_CALM` 0.97, `MCW_WAVE_END` 160.0 |
-| Frost | `MCW_FROST_DRIFT` 0.0, `_DRIFT_KEEP` 0.35, `MCW_FROST_COVER` 1.0, `_CLING` 0.3, `_POOL` 0.75, `_WIND` 0.7, `_LAG` 180.0, `_TAPS` 5, `_SKY` 0.75, `_MELT` 0.45, `_GRAIN` 8.0, `_THAW` 1.0, `_THAW_REACH` 6.0, `_THAW_C` , `_THAW_SPAN` , `_ROLL` 0.1875, `_SPAN` 2.0, `_STEPS` 16.0, `_TAPER` 0.3, `_SPREAD` 0.5, `_BITE` 0.25, `_RUN_STEPS` 12 |
+| Frost | `MCW_FROST_CANOPY` 0.6, `_LIP` 0.25, `_BANK` 0.3, `_BANK_RISE` 3.0, `_SHED` 0.6, `_RELOAD` 120.0, `_JITTER` 60.0, `_CANOPY_SHED` 0.4, `_TILT` 4.0, `_SKY` 0.75, `_MELT` 0.45, `_THAW` 1.0, `_THAW_REACH` 6.0, `_THAW_C` 0.0, `_THAW_SPAN` 6.0, `_LAG` 180.0, `_TAPS` 5 |
 
 Name your sliders `MYPACK_*` and assign them to `MCW_*` above the include.
-
-`mcw_frostRoll` spreads one gradient across a whole flat run, rather than a band stamped once per block: full where the weather reaches the run first, thinning to `MCW_FROST_TAPER` at the far end, with the incidence angle setting the slope rather than a width in texels. `MCW_FROST_ROLL` is the head of the run that stays solid before the fade starts, `MCW_FROST_STEPS` quantizes the fade, and `MCW_FROST_SPAN` is the fallback period. **This is WIP and is set to change.**
 
 Declare `MCW_PENDANT_RADIUS` once. The resonator board and closed form read the number
 independently. They will only agree on a lantern swing while both see the same number.
@@ -376,6 +399,8 @@ tint and your own SEASONS recolor should stand down; leave both on and the recol
 | leave `mcwind.vine`, `.pendant` or `.floater` unwritten because you never call them | they default ON and cost their loops in every program the header reaches, a bloom composite included. If you do not call the family, write the `false` line |
 | optimize the header before counting your programs | set `enableDebugOptions=true` in `iris.properties`, reload, and count `patched_shaders/`. The saving is per program, so the count is the multiplier |
 | sample grass per vertex | it shears the blades apart. Grass samples at the block center; leaves are the ones that sample per vertex |
+| gate `mcw_readWindSample` on the version alone | it needs `mcwind.fieldlut` as well. Without it the reader answers `known = false` |
+| read a portal's pull as always inward | from 12200 a Nether frame pushes. Take the sign from `mcw_portals[i].w`, or just call `mcw_portalPush` |
 | build a shore ramp out of `shoreDist` | it is the raw 3-bit bucket and you will see the eight plateaus as contour lines. `open` is the same field blurred continuous, 0 at the waterline. Foam wants `1.0 - open` |
 | expect `mcw_readWater` to interpolate | the texture is bound LINEAR, but the reader samples at the block center, so every member comes back per-block. It is deliberate - `.b` is a class enum, `.a` a 3-bit bucket, and filtering is per-texture, not per-channel. For a filtered `open`/`surfaceY`, call `mcw_readWaterSmooth` |
 
@@ -392,5 +417,7 @@ tint and your own SEASONS recolor should stand down; leave both on and the recol
 | `... and declared M bytes there` | `bufferObject.N` is the wrong size. It is 16 |
 | `... and declared no buffer there` | directive written, `bufferObject.N` missing |
 | `mcwind.dataBuffer ... is not a binding index` | you wrote `true` |
+| `this pack's directives earned these MCWIND defines: ...` | the opt-ins that took effect, by define |
+| `this pack asked for no MCWIND opt-ins` | shipped defaults. A misspelled directive lands here too |
 
-Iris only. `shaders.properties` is yours. A new channel needs a new `#ifdef` from you.
+Iris only, on Fabric and NeoForge aike. `shaders.properties` is yours. A new channel needs a new `#ifdef` from you.
