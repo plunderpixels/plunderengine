@@ -12,7 +12,7 @@ Signatures and defaults. This is the whole reference.
 
 ## Directives
 
-In `shaders.properties`. The first nine are **off** until written; the last three are **on**.
+In `shaders.properties`. The first ten are **off** until written; the last three are **on**.
 
 | directive | value | effect |
 | --- | --- | --- |
@@ -22,6 +22,7 @@ In `shaders.properties`. The first nine are **off** until written; the last thre
 | `mcwind.occupancy` | `true` | `mcw_readVoxel`, `mcw_readAir`, `mcw_caveCalm`, the pendant family. One texture image unit per program |
 | `mcwind.lightcells` | `true` | `mcw_readLightCell`. One texture image unit per program |
 | `mcwind.hangingsigns` | `true` | `MCW_MAT_HANGING_SIGN`. **Takes a block id you already use** |
+| `mcwind.moddedfoliage` | `true` | `MCW_MAT_MODDED_GRASS`, `MCW_MAT_MODDED_LEAVES`, `MCW_MAT_MODDED_VINES`: unlisted modded plants |
 | `mcwind.flowfade` | `true` | `mcw_flowAt` fades at the window edge instead of cutting |
 | `mcwind.fieldlut` | `true` | the foliage responses tap a wind field the mod bakes once per block instead of evaluating it per vertex. One texture image unit per program |
 | `mcwind.dataBuffer` | **a binding index**, e.g. `12` | fills the `mcw_data` SSBO. Not `true` |
@@ -329,7 +330,7 @@ integrates its own.
 
 ## Dials
 
-139 dials and 9 switches, all `#ifndef` guarded. **Define above the include or it does nothing.**
+122 dials and 9 switches, all `#ifndef` guarded. **Define above the include or it does nothing.**
 
 | family | dials and defaults |
 | --- | --- |
@@ -347,7 +348,6 @@ integrates its own.
 | Nether | `MCW_NETHER_AIR` 0.0, `_BREATH` 1.0, `_PERIOD` 64.0, `_SWIRL` 0.85, `_CHURN` 1.0, `_SOFT` 0.25, `_PULSE` 0.55, `_PLUME` 9.0, `_DRAW` 1.0, `_REACH` 40.0, `_ROOF` 128.0 |
 | Soul sand | `MCW_SOUL_DRAG` 1.0, `_DECK` 6.0, `_BACK` 0.85 |
 | Odds | `MCW_PORTAL_PULL` 0.9, `_REACH` 15.0, `MCW_ROOM_CALM` 0.97, `MCW_WAVE_END` 160.0 |
-| Frost | `MCW_FROST_CANOPY` 0.6, `_LIP` 0.25, `_BANK` 0.3, `_BANK_RISE` 3.0, `_SHED` 0.6, `_RELOAD` 120.0, `_JITTER` 60.0, `_CANOPY_SHED` 0.4, `_TILT` 4.0, `_SKY` 0.75, `_MELT` 0.45, `_THAW` 1.0, `_THAW_REACH` 6.0, `_THAW_C` 0.0, `_THAW_SPAN` 6.0, `_LAG` 180.0, `_TAPS` 5 |
 
 Name your sliders `MYPACK_*` and assign them to `MCW_*` above the include.
 
@@ -377,6 +377,22 @@ strength spans. *Defaults are the old field.*
 
 The one that reaches into a pack is `mcw_seasonModOwnsColor()`. True means a season mod owns foliage
 tint and your own SEASONS recolor should stand down; leave both on and the recolor lands twice.
+
+### Other mods' plants
+
+`mcwind.moddedfoliage = true` gives each listed plant your `block.properties` does not name one
+of these defines. Map it to your own id after reading `mc_Entity.x`, in terrain and shadow.
+
+| define | treat as |
+| --- | --- |
+| `MCW_MAT_MODDED_GRASS` | short grass |
+| `MCW_MAT_MODDED_LEAVES` | leaves |
+| `MCW_MAT_MODDED_VINES` | vine |
+
+| | mods |
+| --- | --- |
+| leaves and vines | Biomes O' Plenty, Oh The Biomes We've Gone, Regions Unexplored, Nature's Spirit, Terrestria, Traverse, Promenade, Wilder Wild, Atmospheric, Autumnity, Environmental, Upgrade Aquatic, Ecologics, Quark, Cobblemon, Ars Nouveau, Let's Do Vinery, Let's Do Meadow, Let's Do Beachparty, Let's Do BloomingNature, The Aether, Deep Aether, Paradise Lost, The Undergarden, Deeper and Darker, BetterEnd, BetterNether, Enderscape |
+| grasses | No Man's Land, Supplementaries, Immersive Weathering |
 
 ## Traps
 
